@@ -1,0 +1,275 @@
+package de.planer.app.ui
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import de.planer.app.PlanerApp
+import de.planer.app.SharedInbox
+import de.planer.app.data.DietFilter
+import de.planer.app.data.Recipe
+import de.planer.app.data.RecipeCategory
+import kotlinx.coroutines.launch
+
+fun categoryEmoji(c: RecipeCategory) = when (c) {
+    RecipeCategory.VEGAN -> "🌱"
+    RecipeCategory.VEGETARIAN -> "🧀"
+    RecipeCategory.NORMAL -> "🍖"
+}
+
+@Composable
+fun DietFilterRow(selected: DietFilter, onSelect: (DietFilter) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DietFilter.entries.forEach { f ->
+            FilterChip(selected = selected == f, onClick = { onSelect(f) }, label = { Text(f.label) })
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecipesScreen(nav: NavController) {
+    val app = PlanerApp.get(LocalContext.current)
+    val recipes by remember { app.db.recipes().all() }.collectAsState(initial = emptyList())
+    var filterName by rememberSaveable { mutableStateOf(DietFilter.ALL.name) }
+    val filter = DietFilter.valueOf(filterName)
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = recipes.filter { filter.matches(it) }
+        .filter { query.isBlank() || it.title.contains(query, true) || it.ingredients.contains(query, true) }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0),
+        topBar = { TopAppBar(title = { Text("Rezeptbuch") }) },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { nav.navigate("recipeEdit/0") }) { Icon(Icons.Filled.Add, "Neues Rezept") }
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            if (recipes.isEmpty()) {
+                EmptyHint(
+                    "Noch keine Rezepte",
+                    "Tippe auf +, um ein Rezept einzutragen.\n\nAus Instagram: Beim Beitrag auf „Teilen“ tippen und „Planer“ wählen. Der Link wird übernommen.",
+                )
+                return@Column
+            }
+            OutlinedTextField(
+                query, { query = it }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+                placeholder = { Text("Rezept oder Zutat suchen") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            DietFilterRow(filter, { filterName = it.name }, Modifier.padding(horizontal = 16.dp))
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 88.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(shown, key = { it.id }) { r ->
+                    Card(Modifier.fillMaxWidth().clickable { nav.navigate("recipe/${r.id}") }) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("${categoryEmoji(r.categoryEnum)} ${r.title}", style = MaterialTheme.typography.titleMedium)
+                            val preview = r.ingredients.lines().filter { it.isNotBlank() }.take(4).joinToString(", ")
+                            if (preview.isNotBlank()) {
+                                Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecipeDetailScreen(nav: NavController, id: Long) {
+    val context = LocalContext.current
+    val app = PlanerApp.get(context)
+    val scope = rememberCoroutineScope()
+    val recipe by remember(id) { app.db.recipes().observe(id) }.collectAsState(initial = null)
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopAppBar(
+                title = { Text(recipe?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
+                actions = {
+                    IconButton(onClick = { nav.navigate("recipeEdit/$id") }) { Icon(Icons.Filled.Edit, "Bearbeiten") }
+                    IconButton(onClick = {
+                        scope.launch { app.db.recipes().delete(id) }
+                        nav.popBackStack()
+                    }) { Icon(Icons.Filled.Delete, "Löschen") }
+                },
+            )
+        },
+    ) { padding ->
+        val r = recipe ?: return@Scaffold
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("${categoryEmoji(r.categoryEnum)} ${r.categoryEnum.label}", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary)
+            if (r.ingredients.isNotBlank()) {
+                Text("Zutaten", style = MaterialTheme.typography.titleMedium)
+                r.ingredients.lines().filter { it.isNotBlank() }.forEach { line ->
+                    Text("• " + line.trimStart('-', '•', '*', ' '), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            if (r.instructions.isNotBlank()) {
+                Text("Zubereitung", style = MaterialTheme.typography.titleMedium)
+                Text(r.instructions, style = MaterialTheme.typography.bodyLarge)
+            }
+            if (r.sourceUrl.isNotBlank()) {
+                OutlinedButton(onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.sourceUrl))) }
+                }) {
+                    Icon(Icons.Filled.OpenInBrowser, null)
+                    Text("  Original öffnen")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecipeEditScreen(nav: NavController, id: Long) {
+    val context = LocalContext.current
+    val app = PlanerApp.get(context)
+    var title by rememberSaveable { mutableStateOf("") }
+    var categoryName by rememberSaveable { mutableStateOf(RecipeCategory.NORMAL.name) }
+    var ingredients by rememberSaveable { mutableStateOf("") }
+    var instructions by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
+    var loaded by rememberSaveable { mutableStateOf(false) }
+    var fromShare by rememberSaveable { mutableStateOf(false) }
+    var createdAt by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+
+    fun fill(text: String) {
+        val p = RecipeText.parse(text)
+        if (title.isBlank()) title = p.title
+        if (p.ingredients.isNotBlank()) ingredients = listOf(ingredients, p.ingredients).filter { it.isNotBlank() }.joinToString("\n")
+        if (p.instructions.isNotBlank()) instructions = listOf(instructions, p.instructions).filter { it.isNotBlank() }.joinToString("\n")
+        if (url.isBlank()) url = p.url
+    }
+
+    LaunchedEffect(id) {
+        if (loaded) return@LaunchedEffect
+        if (id != 0L) {
+            app.db.recipes().get(id)?.let {
+                title = it.title; categoryName = it.category; ingredients = it.ingredients
+                instructions = it.instructions; url = it.sourceUrl; createdAt = it.createdAt
+            }
+        } else {
+            SharedInbox.text.value?.let { fill(it); fromShare = true }
+            SharedInbox.text.value = null
+        }
+        loaded = true
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopAppBar(
+                title = { Text(if (id == 0L) "Neues Rezept" else "Rezept bearbeiten") },
+                navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Abbrechen") } },
+                actions = {
+                    TextButton(enabled = title.isNotBlank(), onClick = {
+                        val recipe = Recipe(id = id, title = title.trim(), category = categoryName,
+                            ingredients = ingredients.trim(), instructions = instructions.trim(),
+                            sourceUrl = url.trim(), createdAt = createdAt)
+                        app.scope.launch { app.db.recipes().upsert(recipe) }
+                        nav.popBackStack()
+                    }) { Text("Speichern") }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (fromShare) {
+                Card {
+                    Text(
+                        "Aus „Teilen“ übernommen. Instagram schickt meist nur den Link. Tipp: In Instagram die Beschreibung " +
+                            "kopieren und hier auf „Aus Zwischenablage einfügen“ tippen. Zutaten und Zubereitung werden dann automatisch erkannt.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+            OutlinedButton(onClick = {
+                val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+                val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                if (!text.isNullOrBlank()) fill(text)
+            }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.ContentPaste, null)
+                Text("  Aus Zwischenablage einfügen")
+            }
+            OutlinedTextField(title, { title = it }, label = { Text("Name des Rezepts") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RecipeCategory.entries.forEach { c ->
+                    FilterChip(selected = categoryName == c.name, onClick = { categoryName = c.name },
+                        label = { Text("${categoryEmoji(c)} ${c.label}") })
+                }
+            }
+            OutlinedTextField(ingredients, { ingredients = it }, label = { Text("Zutaten (eine pro Zeile)") },
+                minLines = 4, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(instructions, { instructions = it }, label = { Text("Zubereitung") },
+                minLines = 5, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(url, { url = it }, label = { Text("Link (z. B. Instagram)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
