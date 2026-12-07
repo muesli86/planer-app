@@ -1,9 +1,5 @@
 package de.planer.app.ui
 
-import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,14 +23,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cake
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -64,23 +56,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.navigation.NavController
 import de.planer.app.PlanerApp
 import de.planer.app.Settings
 import de.planer.app.data.Event
 import de.planer.app.holidays.Holidays
-import de.planer.app.ocr.AppointmentParser
-import de.planer.app.ocr.PhotoText
 import kotlinx.coroutines.launch
-import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
 
 /** Termin, der gerade im Dialog bearbeitet wird (id = 0 bedeutet neu). */
-private data class EventDraft(val event: Event, val fromPhoto: Boolean = false)
+private data class EventDraft(val event: Event)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,70 +95,12 @@ fun CalendarScreen(nav: NavController) {
     val birthdays by remember { app.db.birthdays().all() }.collectAsState(initial = emptyList())
 
     var draft by remember { mutableStateOf<EventDraft?>(null) }
-    var photoMenu by remember { mutableStateOf(false) }
-    var recognizing by remember { mutableStateOf(false) }
-    var photoUri by remember { mutableStateOf<Uri?>(null) }
-
-    fun handleImage(uri: Uri) {
-        recognizing = true
-        scope.launch {
-            try {
-                val text = PhotoText.recognize(context, uri)
-                if (text.isBlank()) {
-                    Toast.makeText(context, "Auf dem Bild wurde kein Text gefunden.", Toast.LENGTH_LONG).show()
-                } else {
-                    val r = AppointmentParser.parse(text)
-                    val date = r.date ?: selected
-                    if (r.date == null) {
-                        Toast.makeText(context, "Kein Datum erkannt – bitte selbst auswählen.", Toast.LENGTH_LONG).show()
-                    }
-                    draft = EventDraft(
-                        Event(title = r.title, epochDay = date.toEpochDay(), minutes = r.minutes,
-                            note = text.take(500)),
-                        fromPhoto = true,
-                    )
-                }
-            } catch (e: Exception) {
-                Toast.makeText(context, "Texterkennung fehlgeschlagen: ${e.message}", Toast.LENGTH_LONG).show()
-            } finally {
-                recognizing = false
-            }
-        }
-    }
-
-    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val uri = photoUri
-        if (ok && uri != null) handleImage(uri)
-    }
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) handleImage(uri)
-    }
-
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
             TopAppBar(
                 title = { Text("Kalender") },
                 actions = {
-                    Box {
-                        IconButton(onClick = { photoMenu = true }) {
-                            Icon(Icons.Filled.CameraAlt, contentDescription = "Termin per Foto")
-                        }
-                        DropdownMenu(expanded = photoMenu, onDismissRequest = { photoMenu = false }) {
-                            DropdownMenuItem(text = { Text("Foto aufnehmen") }, onClick = {
-                                photoMenu = false
-                                val dir = File(context.cacheDir, "photos").apply { mkdirs() }
-                                val file = File(dir, "termin.jpg")
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                photoUri = uri
-                                takePicture.launch(uri)
-                            })
-                            DropdownMenuItem(text = { Text("Bild aus Galerie") }, onClick = {
-                                photoMenu = false
-                                pickImage.launch("image/*")
-                            })
-                        }
-                    }
                     IconButton(onClick = { nav.navigate("birthdays") }) {
                         Icon(Icons.Filled.Cake, contentDescription = "Geburtstage")
                     }
@@ -246,7 +176,7 @@ fun CalendarScreen(nav: NavController) {
             if (holidayName == null && dayBirthdays.isEmpty() && dayEvents.isEmpty()) {
                 item {
                     Text(
-                        "Keine Einträge. Tippe auf + für einen Termin oder auf die Kamera, um einen Termin abzufotografieren.",
+                        "Keine Einträge. Tippe auf +, um einen Termin einzutragen.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -257,19 +187,9 @@ fun CalendarScreen(nav: NavController) {
         }
     }
 
-    if (recognizing) {
-        AlertDialog(
-            onDismissRequest = {},
-            confirmButton = {},
-            title = { Text("Text wird erkannt …") },
-            text = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() } },
-        )
-    }
-
     draft?.let { d ->
         EventDialog(
             initial = d.event,
-            fromPhoto = d.fromPhoto,
             onDismiss = { draft = null },
             onSave = { e ->
                 draft = null
@@ -394,7 +314,6 @@ private fun Dot(color: Color) {
 @Composable
 private fun EventDialog(
     initial: Event,
-    fromPhoto: Boolean,
     onDismiss: () -> Unit,
     onSave: (Event) -> Unit,
     onDelete: (() -> Unit)?,
@@ -410,13 +329,6 @@ private fun EventDialog(
         title = { Text(if (initial.id == 0L) "Neuer Termin" else "Termin bearbeiten") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (fromPhoto) {
-                    Text(
-                        "Aus dem Foto erkannt. Bitte kurz prüfen und bei Bedarf korrigieren.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
                 OutlinedTextField(title, { title = it }, label = { Text("Titel") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth())
                 OutlinedButton(onClick = { pickDate(context, date) { date = it } }, modifier = Modifier.fillMaxWidth()) {

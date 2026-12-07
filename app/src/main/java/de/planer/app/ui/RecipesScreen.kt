@@ -23,11 +23,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -98,7 +100,7 @@ fun RecipesScreen(nav: NavController) {
             if (recipes.isEmpty()) {
                 EmptyHint(
                     "Noch keine Rezepte",
-                    "Tippe auf +, um ein Rezept einzutragen.\n\nAus Instagram: Beim Beitrag auf „Teilen“ tippen und „Planer“ wählen. Der Link wird übernommen.",
+                    "Tippe auf +, um ein Rezept einzutragen.\n\nAus Instagram: Beim Beitrag auf „Teilen“ tippen und „Planer“ wählen. Die App versucht dann, das Rezept automatisch zu laden.",
                 )
                 return@Column
             }
@@ -195,6 +197,9 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
     var loaded by rememberSaveable { mutableStateOf(false) }
     var fromShare by rememberSaveable { mutableStateOf(false) }
     var createdAt by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+    var loading by remember { mutableStateOf(false) }
+    var linkMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     fun fill(text: String) {
         val p = RecipeText.parse(text)
@@ -202,6 +207,22 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
         if (p.ingredients.isNotBlank()) ingredients = listOf(ingredients, p.ingredients).filter { it.isNotBlank() }.joinToString("\n")
         if (p.instructions.isNotBlank()) instructions = listOf(instructions, p.instructions).filter { it.isNotBlank() }.joinToString("\n")
         if (url.isBlank()) url = p.url
+    }
+
+    suspend fun loadFromLink() {
+        val link = url.trim()
+        if (!link.startsWith("http")) return
+        loading = true
+        linkMessage = null
+        val caption = LinkImporter.fetchCaption(link)
+        loading = false
+        if (caption != null) {
+            fill(caption)
+            linkMessage = "Beschreibung vom Link übernommen. Bitte kurz prüfen."
+        } else {
+            linkMessage = "Vom Link ließ sich nichts laden (Instagram gibt die Beschreibung nicht immer frei). " +
+                "Tipp: In Instagram die Beschreibung kopieren und oben auf „Aus Zwischenablage einfügen“ tippen."
+        }
     }
 
     LaunchedEffect(id) {
@@ -212,8 +233,15 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
                 instructions = it.instructions; url = it.sourceUrl; createdAt = it.createdAt
             }
         } else {
-            SharedInbox.text.value?.let { fill(it); fromShare = true }
+            val shared = SharedInbox.text.value
             SharedInbox.text.value = null
+            if (shared != null) {
+                fill(shared)
+                fromShare = true
+            }
+            loaded = true
+            // Nur ein Link geteilt (typisch für Instagram)? Dann Beschreibung automatisch laden.
+            if (shared != null && ingredients.isBlank() && instructions.isBlank() && url.isNotBlank()) loadFromLink()
         }
         loaded = true
     }
@@ -240,15 +268,12 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
             Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (fromShare) {
-                Card {
-                    Text(
-                        "Aus „Teilen“ übernommen. Instagram schickt meist nur den Link. Tipp: In Instagram die Beschreibung " +
-                            "kopieren und hier auf „Aus Zwischenablage einfügen“ tippen. Zutaten und Zubereitung werden dann automatisch erkannt.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
+            if (loading) {
+                Text("Rezept wird vom Link geladen …", style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            linkMessage?.let { msg ->
+                Card { Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp)) }
             }
             OutlinedButton(onClick = {
                 val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
@@ -270,6 +295,14 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
             OutlinedTextField(instructions, { instructions = it }, label = { Text("Zubereitung") },
                 minLines = 5, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(url, { url = it }, label = { Text("Link (z. B. Instagram)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedButton(
+                onClick = { scope.launch { loadFromLink() } },
+                enabled = !loading && url.trim().startsWith("http"),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.Download, null)
+                Text("  Rezept vom Link laden")
+            }
         }
     }
 }

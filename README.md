@@ -4,11 +4,10 @@ Persönliche Planer-App auf Deutsch (Kotlin + Jetpack Compose). Alle Daten bleib
 
 ## Funktionen
 - **Kalender** mit Monatsansicht und automatischen Feiertagen je Bundesland (Einstellungen ⚙️)
-- **Termin per Foto**: Kamera-Symbol → Foto aufnehmen oder Bild wählen. Die Texterkennung (Google ML Kit) läuft offline auf dem Handy und schlägt Titel, Datum und Uhrzeit vor.
 - **Geburtstage** (Torten-Symbol) mit täglicher Erinnerung am Vortag und am Tag selbst
 - **Notizbuch** mit Suche
 - **Einkaufsliste** mit gemerkten Preisen je Geschäft und Hinweis, wo die offenen Artikel am günstigsten sind
-- **Rezeptbuch** mit eigenen Rezepten, Filter (Normal / Vegetarisch / Vegan) und Übernahme aus Instagram über „Teilen → Planer“
+- **Rezeptbuch** mit eigenen Rezepten, Filter (Normal / Vegetarisch / Vegan) und Übernahme aus Instagram über „Teilen → Planer“ (lädt die Beschreibung automatisch, wenn Instagram sie freigibt; sonst per Zwischenablage)
 - **Wheel of Meal**: Glücksrad, das ein Rezept vorschlägt, mit Vorauswahl vegan / vegetarisch / alles
 
 ## APK herunterladen
