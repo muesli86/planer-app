@@ -5,10 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import de.planer.app.data.AppDatabase
+import de.planer.app.data.StarterRecipes
 import de.planer.app.reminders.ReminderWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class PlanerApp : Application() {
     lateinit var db: AppDatabase
@@ -25,6 +27,7 @@ class PlanerApp : Application() {
         ).apply { description = "Geburtstage und Termine" }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         ReminderWorker.schedule(this)
+        scope.launch { StarterRecipes.insertOnce(this@PlanerApp, db) }
     }
 
     companion object {
