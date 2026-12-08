@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -66,9 +68,19 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 
 /** Termin, der gerade im Dialog bearbeitet wird (id = 0 bedeutet neu). */
 private data class EventDraft(val event: Event)
+
+private const val PAGE_COUNT = 2400
+private const val START_PAGE = PAGE_COUNT / 2
+
+/** Ein Eintrag in "Nächste Termine". */
+private data class Upcoming(val date: LocalDate, val minutes: Int?, val title: String, val kind: Int, val event: Event? = null)
+private const val KIND_EVENT = 0
+private const val KIND_BIRTHDAY = 1
+private const val KIND_HOLIDAY = 2
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,25 +88,46 @@ fun CalendarScreen(nav: NavController) {
     val context = LocalContext.current
     val app = PlanerApp.get(context)
     val scope = rememberCoroutineScope()
-
-    var monthText by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
-    val month = YearMonth.parse(monthText)
+    val baseMonth = remember { YearMonth.now() }
+    val pager = rememberPagerState(initialPage = START_PAGE) { PAGE_COUNT }
+    val month = baseMonth.plusMonths((pager.currentPage - START_PAGE).toLong())
     var selectedDay by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
     val selected = LocalDate.ofEpochDay(selectedDay)
+    val today = LocalDate.now()
 
     val state = remember { Settings.bundesland(context) }
-    val holidays = remember(month.year, state) {
-        // Auch Nachbarjahr laden, falls der Monat am Jahresrand liegt.
-        Holidays.forYear(month.year, state)
-    }
-    val first = month.atDay(1)
-    val last = month.atEndOfMonth()
-    val events by remember(monthText) {
-        app.db.events().between(first.toEpochDay(), last.toEpochDay())
-    }.collectAsState(initial = emptyList())
     val birthdays by remember { app.db.birthdays().all() }.collectAsState(initial = emptyList())
+    val dayEvents by remember(selectedDay) { app.db.events().between(selectedDay, selectedDay) }
+        .collectAsState(initial = emptyList())
+    val nextEvents by remember { app.db.events().upcoming(today.toEpochDay(), 20) }
+        .collectAsState(initial = emptyList())
+
+    val upcoming = remember(nextEvents, birthdays, state) {
+        val list = mutableListOf<Upcoming>()
+        nextEvents.forEach { list += Upcoming(LocalDate.ofEpochDay(it.epochDay), it.minutes, it.title, KIND_EVENT, it) }
+        birthdays.forEach { b ->
+            val next = listOf(today.year, today.year + 1).firstNotNullOfOrNull { y ->
+                runCatching { LocalDate.of(y, b.month, b.day) }.getOrNull()?.takeIf { !it.isBefore(today) }
+            }
+            if (next != null) {
+                val age = b.year?.let { next.year - it }
+                list += Upcoming(next, null, "${b.name} hat Geburtstag" + (age?.let { " (wird $it)" } ?: ""), KIND_BIRTHDAY)
+            }
+        }
+        (Holidays.forYear(today.year, state) + Holidays.forYear(today.year + 1, state))
+            .filterKeys { !it.isBefore(today) && it.isBefore(today.plusDays(60)) }
+            .forEach { (d, name) -> list += Upcoming(d, null, name, KIND_HOLIDAY) }
+        list.sortedWith(compareBy({ it.date }, { it.minutes ?: -1 })).take(10)
+    }
 
     var draft by remember { mutableStateOf<EventDraft?>(null) }
+
+    fun jumpTo(date: LocalDate) {
+        selectedDay = date.toEpochDay()
+        val diff = (date.year - baseMonth.year) * 12 + (date.monthValue - baseMonth.monthValue)
+        scope.launch { pager.animateScrollToPage(START_PAGE + diff) }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         topBar = {
@@ -120,21 +153,26 @@ fun CalendarScreen(nav: NavController) {
             item {
                 MonthHeader(
                     month = month,
-                    onPrev = { monthText = month.minusMonths(1).toString() },
-                    onNext = { monthText = month.plusMonths(1).toString() },
-                    onToday = {
-                        monthText = YearMonth.now().toString()
-                        selectedDay = LocalDate.now().toEpochDay()
-                    },
+                    onPrev = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+                    onNext = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+                    onToday = { jumpTo(today) },
                 )
-                MonthGrid(
-                    month = month,
-                    selected = selected,
-                    isHoliday = { it in holidays },
-                    hasEvent = { d -> events.any { it.epochDay == d.toEpochDay() } },
-                    hasBirthday = { d -> birthdays.any { it.month == d.monthValue && it.day == d.dayOfMonth } },
-                    onSelect = { selectedDay = it.toEpochDay() },
-                )
+                // Nach links/rechts wischen wechselt den Monat.
+                HorizontalPager(state = pager, verticalAlignment = Alignment.Top) { page ->
+                    val pageMonth = baseMonth.plusMonths((page - START_PAGE).toLong())
+                    val holidays = remember(pageMonth.year, state) { Holidays.forYear(pageMonth.year, state) }
+                    val events by remember(pageMonth) {
+                        app.db.events().between(pageMonth.atDay(1).toEpochDay(), pageMonth.atEndOfMonth().toEpochDay())
+                    }.collectAsState(initial = emptyList())
+                    MonthGrid(
+                        month = pageMonth,
+                        selected = selected,
+                        isHoliday = { it in holidays },
+                        hasEvent = { d -> events.any { it.epochDay == d.toEpochDay() } },
+                        hasBirthday = { d -> birthdays.any { it.month == d.monthValue && it.day == d.dayOfMonth } },
+                        onSelect = { selectedDay = it.toEpochDay() },
+                    )
+                }
                 HorizontalDivider(Modifier.padding(top = 8.dp))
                 Text(
                     selected.format(DateFmt),
@@ -161,7 +199,6 @@ fun CalendarScreen(nav: NavController) {
                     leadingContent = { Icon(Icons.Filled.Cake, null, tint = MaterialTheme.colorScheme.tertiary) },
                 )
             }
-            val dayEvents = events.filter { it.epochDay == selectedDay }
             items(dayEvents, key = { "e${it.id}" }) { e ->
                 ListItem(
                     modifier = Modifier.clickable { draft = EventDraft(e) },
@@ -176,12 +213,55 @@ fun CalendarScreen(nav: NavController) {
             if (holidayName == null && dayBirthdays.isEmpty() && dayEvents.isEmpty()) {
                 item {
                     Text(
-                        "Keine Einträge. Tippe auf +, um einen Termin einzutragen.",
+                        "Keine Einträge an diesem Tag.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
+            }
+
+            // ---- Nächste Termine ----
+            item {
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+                Text(
+                    "Nächste Termine",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp),
+                )
+            }
+            if (upcoming.isEmpty()) {
+                item {
+                    Text(
+                        "Nichts geplant. Tippe auf +, um einen Termin einzutragen.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            items(upcoming) { u ->
+                val days = ChronoUnit.DAYS.between(today, u.date)
+                val whenText = when (days) {
+                    0L -> "Heute"
+                    1L -> "Morgen"
+                    else -> u.date.format(ShortWeekdayFmt)
+                } + (u.minutes?.let { ", ${formatTime(it)} Uhr" } ?: "")
+                ListItem(
+                    modifier = Modifier.clickable {
+                        if (u.event != null) draft = EventDraft(u.event)
+                        jumpTo(u.date)
+                    },
+                    headlineContent = { Text(u.title, color = if (u.kind == KIND_HOLIDAY) HolidayRed else Color.Unspecified) },
+                    supportingContent = { Text(whenText) },
+                    leadingContent = {
+                        when (u.kind) {
+                            KIND_BIRTHDAY -> Icon(Icons.Filled.Cake, null, tint = MaterialTheme.colorScheme.tertiary)
+                            KIND_HOLIDAY -> Icon(Icons.Filled.Celebration, null, tint = HolidayRed)
+                            else -> Icon(Icons.Filled.Event, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                )
             }
             item { Spacer(Modifier.height(88.dp)) }
         }
@@ -194,8 +274,7 @@ fun CalendarScreen(nav: NavController) {
             onSave = { e ->
                 draft = null
                 scope.launch { app.db.events().upsert(e) }
-                selectedDay = e.epochDay
-                monthText = YearMonth.from(LocalDate.ofEpochDay(e.epochDay)).toString()
+                jumpTo(LocalDate.ofEpochDay(e.epochDay))
             },
             onDelete = if (d.event.id != 0L) {
                 { draft = null; scope.launch { app.db.events().delete(d.event) } }
@@ -203,6 +282,8 @@ fun CalendarScreen(nav: NavController) {
         )
     }
 }
+
+private val ShortWeekdayFmt = java.time.format.DateTimeFormatter.ofPattern("EEE, d. MMM", German)
 
 @Composable
 private fun MonthHeader(month: YearMonth, onPrev: () -> Unit, onNext: () -> Unit, onToday: () -> Unit) {

@@ -1,5 +1,6 @@
 package de.planer.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -67,6 +68,10 @@ data class Recipe(
     val instructions: String = "",
     val sourceUrl: String = "",
     val createdAt: Long = System.currentTimeMillis(),
+    /** Lieblingsgericht (Stern). Nur Favoriten kommen aufs Glücksrad. */
+    @ColumnInfo(defaultValue = "0") val favorite: Boolean = false,
+    /** Für wie viele Personen die Zutatenmengen gedacht sind. */
+    @ColumnInfo(defaultValue = "4") val servings: Int = 4,
 ) {
     val categoryEnum: RecipeCategory
         get() = RecipeCategory.entries.firstOrNull { it.name == category } ?: RecipeCategory.NORMAL

@@ -17,8 +17,9 @@ object StarterRecipes {
         prefs.edit().putBoolean(KEY, true).apply()
     }
 
-    private fun r(title: String, c: RecipeCategory, ingredients: String, steps: String) =
-        Recipe(title = title, category = c.name, ingredients = ingredients.trimIndent(), instructions = steps.trimIndent())
+    private fun r(title: String, c: RecipeCategory, ingredients: String, steps: String, servings: Int = 4) =
+        Recipe(title = title, category = c.name, ingredients = ingredients.trimIndent(),
+            instructions = steps.trimIndent(), servings = servings)
 
     val all: List<Recipe> = listOf(
         // ---------- Vegan ----------
@@ -161,7 +162,7 @@ object StarterRecipes {
             Haferflocken, Hafermilch, Chiasamen und Sirup in einem Glas verrühren.
             Über Nacht im Kühlschrank ziehen lassen.
             Morgens mit Beeren und Nüssen toppen.
-        """),
+        """, servings = 1),
 
         // ---------- Vegetarisch ----------
         r("Käsespätzle", VEGETARIAN, """
@@ -255,7 +256,7 @@ object StarterRecipes {
             Eier verquirlen, würzen und darübergießen.
             Bei mittlerer Hitze stocken lassen, Feta darüberbröseln.
             Zusammenklappen und servieren.
-        """),
+        """, servings = 1),
         r("Halloumi-Burger", VEGETARIAN, """
             4 Burger-Brötchen
             250 g Halloumi

@@ -67,7 +67,9 @@ fun WheelScreen(nav: NavController) {
     val recipes by remember { app.db.recipes().all() }.collectAsState(initial = emptyList())
     var filterName by rememberSaveable { mutableStateOf(DietFilter.ALL.name) }
     val filter = DietFilter.valueOf(filterName)
-    val pool = recipes.filter { filter.matches(it) }
+    // Nur Lieblingsgerichte (Stern im Rezeptbuch) kommen aufs Rad.
+    val favorites = recipes.filter { it.favorite }
+    val pool = favorites.filter { filter.matches(it) }
 
     // Bei vielen Rezepten kommt eine zufällige Auswahl aufs Rad, damit es lesbar bleibt.
     var shuffleSeed by remember { mutableStateOf(0) }
@@ -110,11 +112,15 @@ fun WheelScreen(nav: NavController) {
 
             if (pool.isEmpty()) {
                 Text(
-                    if (recipes.isEmpty()) "Lege zuerst ein paar Rezepte im Rezeptbuch an, dann kann das Rad dir etwas vorschlagen."
-                    else "Für „${filter.label}“ gibt es noch keine Rezepte.",
+                    when {
+                        recipes.isEmpty() -> "Lege zuerst ein paar Rezepte im Rezeptbuch an."
+                        favorites.isEmpty() -> "Aufs Rad kommen nur deine Lieblingsgerichte. Markiere im Rezeptbuch Rezepte mit dem ⭐, dann geht's los."
+                        else -> "Unter deinen Lieblingsgerichten gibt es noch nichts für „${filter.label}“."
+                    },
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(24.dp),
                 )
+                Button(onClick = { nav.navigate("recipes") }) { Text("Zum Rezeptbuch") }
                 return@Column
             }
 
@@ -125,7 +131,7 @@ fun WheelScreen(nav: NavController) {
             }
             if (pool.size > MaxSlices) {
                 TextButton(onClick = { if (!spinning) { shuffleSeed++; result = null } }, enabled = !spinning) {
-                    Text("Andere ${MaxSlices} von ${pool.size} Rezepten aufs Rad")
+                    Text("Andere ${MaxSlices} von ${pool.size} Favoriten aufs Rad")
                 }
             }
 

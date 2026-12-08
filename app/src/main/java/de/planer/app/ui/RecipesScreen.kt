@@ -22,6 +22,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddShoppingCart
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.KeyboardType
+import android.widget.Toast
+import de.planer.app.data.ShoppingItem
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Delete
@@ -69,9 +83,25 @@ fun categoryEmoji(c: RecipeCategory) = when (c) {
     RecipeCategory.NORMAL -> "🍖"
 }
 
+val FavoriteYellow = Color(0xFFF2B705)
+
 @Composable
-fun DietFilterRow(selected: DietFilter, onSelect: (DietFilter) -> Unit, modifier: Modifier = Modifier) {
+fun FavoriteButton(favorite: Boolean, onToggle: () -> Unit) {
+    IconButton(onClick = onToggle) {
+        if (favorite) Icon(Icons.Filled.Star, "Kein Lieblingsgericht mehr", tint = FavoriteYellow)
+        else Icon(Icons.Filled.StarBorder, "Als Lieblingsgericht markieren")
+    }
+}
+
+@Composable
+fun DietFilterRow(
+    selected: DietFilter,
+    onSelect: (DietFilter) -> Unit,
+    modifier: Modifier = Modifier,
+    leading: @Composable () -> Unit = {},
+) {
     Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        leading()
         DietFilter.entries.forEach { f ->
             FilterChip(selected = selected == f, onClick = { onSelect(f) }, label = { Text(f.label) })
         }
@@ -86,7 +116,9 @@ fun RecipesScreen(nav: NavController) {
     var filterName by rememberSaveable { mutableStateOf(DietFilter.ALL.name) }
     val filter = DietFilter.valueOf(filterName)
     var query by rememberSaveable { mutableStateOf("") }
-    val shown = recipes.filter { filter.matches(it) }
+    var onlyFavorites by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val shown = recipes.filter { filter.matches(it) && (!onlyFavorites || it.favorite) }
         .filter { query.isBlank() || it.title.contains(query, true) || it.ingredients.contains(query, true) }
 
     Scaffold(
@@ -109,20 +141,28 @@ fun RecipesScreen(nav: NavController) {
                 placeholder = { Text("Rezept oder Zutat suchen") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            DietFilterRow(filter, { filterName = it.name }, Modifier.padding(horizontal = 16.dp))
+            DietFilterRow(filter, { filterName = it.name }, Modifier.padding(horizontal = 16.dp)) {
+                FilterChip(
+                    selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites },
+                    label = { Text("⭐ Favoriten") },
+                )
+            }
             LazyColumn(
                 contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 88.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(shown, key = { it.id }) { r ->
                     Card(Modifier.fillMaxWidth().clickable { nav.navigate("recipe/${r.id}") }) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("${categoryEmoji(r.categoryEnum)} ${r.title}", style = MaterialTheme.typography.titleMedium)
                             val preview = r.ingredients.lines().filter { it.isNotBlank() }.take(4).joinToString(", ")
                             if (preview.isNotBlank()) {
                                 Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+                        FavoriteButton(r.favorite) { scope.launch { app.db.recipes().setFavorite(r.id, !r.favorite) } }
                         }
                     }
                 }
@@ -138,6 +178,7 @@ fun RecipeDetailScreen(nav: NavController, id: Long) {
     val app = PlanerApp.get(context)
     val scope = rememberCoroutineScope()
     val recipe by remember(id) { app.db.recipes().observe(id) }.collectAsState(initial = null)
+    var showShopping by remember { mutableStateOf(false) }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -146,6 +187,7 @@ fun RecipeDetailScreen(nav: NavController, id: Long) {
                 title = { Text(recipe?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
                 actions = {
+                    recipe?.let { r -> FavoriteButton(r.favorite) { scope.launch { app.db.recipes().setFavorite(r.id, !r.favorite) } } }
                     IconButton(onClick = { nav.navigate("recipeEdit/$id") }) { Icon(Icons.Filled.Edit, "Bearbeiten") }
                     IconButton(onClick = {
                         scope.launch { app.db.recipes().delete(id) }
@@ -163,9 +205,15 @@ fun RecipeDetailScreen(nav: NavController, id: Long) {
             Text("${categoryEmoji(r.categoryEnum)} ${r.categoryEnum.label}", style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary)
             if (r.ingredients.isNotBlank()) {
-                Text("Zutaten", style = MaterialTheme.typography.titleMedium)
+                Text("Zutaten (für ${r.servings} ${if (r.servings == 1) "Person" else "Personen"})", style = MaterialTheme.typography.titleMedium)
                 r.ingredients.lines().filter { it.isNotBlank() }.forEach { line ->
                     Text("• " + line.trimStart('-', '•', '*', ' '), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            if (r.ingredients.isNotBlank()) {
+                Button(onClick = { showShopping = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.AddShoppingCart, null)
+                    Text("  Zutaten auf die Einkaufsliste")
                 }
             }
             if (r.instructions.isNotBlank()) {
@@ -182,6 +230,63 @@ fun RecipeDetailScreen(nav: NavController, id: Long) {
             }
         }
     }
+
+    val r = recipe
+    if (showShopping && r != null) {
+        AddToShoppingDialog(
+            recipe = r,
+            onDismiss = { showShopping = false },
+            onAdd = { lines ->
+                showShopping = false
+                app.scope.launch { app.db.shopping().insertAll(lines.map { ShoppingItem(name = it) }) }
+                Toast.makeText(context, "${lines.size} Zutaten zur Einkaufsliste hinzugefügt", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddToShoppingDialog(recipe: Recipe, onDismiss: () -> Unit, onAdd: (List<String>) -> Unit) {
+    val base = recipe.servings.coerceAtLeast(1)
+    var persons by remember { mutableStateOf(base) }
+    val lines = remember(recipe.ingredients) { Ingredients.lines(recipe.ingredients) }
+    var unchecked by remember { mutableStateOf(setOf<Int>()) }
+    val scaled = lines.map { Ingredients.scale(it, persons.toDouble() / base) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Auf die Einkaufsliste") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Für", modifier = Modifier.weight(1f))
+                    IconButton(onClick = { if (persons > 1) persons-- }) { Icon(Icons.Filled.Remove, "Weniger Personen") }
+                    Text("$persons ${if (persons == 1) "Person" else "Personen"}", style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { if (persons < 20) persons++ }) { Icon(Icons.Filled.Add, "Mehr Personen") }
+                }
+                Text("Was du schon zu Hause hast, kannst du abwählen:", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    scaled.forEachIndexed { i, line ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { unchecked = if (i in unchecked) unchecked - i else unchecked + i },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(i !in unchecked, onCheckedChange = { unchecked = if (it) unchecked - i else unchecked + i })
+                            Text(line)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = unchecked.size < scaled.size,
+                onClick = { onAdd(scaled.filterIndexed { i, _ -> i !in unchecked }) },
+            ) { Text("Hinzufügen") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -197,6 +302,8 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
     var loaded by rememberSaveable { mutableStateOf(false) }
     var fromShare by rememberSaveable { mutableStateOf(false) }
     var createdAt by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
+    var servingsText by rememberSaveable { mutableStateOf("4") }
+    var favorite by rememberSaveable { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var linkMessage by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -231,6 +338,7 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
             app.db.recipes().get(id)?.let {
                 title = it.title; categoryName = it.category; ingredients = it.ingredients
                 instructions = it.instructions; url = it.sourceUrl; createdAt = it.createdAt
+                servingsText = it.servings.toString(); favorite = it.favorite
             }
         } else {
             val shared = SharedInbox.text.value
@@ -256,7 +364,8 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
                     TextButton(enabled = title.isNotBlank(), onClick = {
                         val recipe = Recipe(id = id, title = title.trim(), category = categoryName,
                             ingredients = ingredients.trim(), instructions = instructions.trim(),
-                            sourceUrl = url.trim(), createdAt = createdAt)
+                            sourceUrl = url.trim(), createdAt = createdAt, favorite = favorite,
+                            servings = servingsText.toIntOrNull()?.coerceIn(1, 50) ?: 4)
                         app.scope.launch { app.db.recipes().upsert(recipe) }
                         nav.popBackStack()
                     }) { Text("Speichern") }
@@ -290,6 +399,12 @@ fun RecipeEditScreen(nav: NavController, id: Long) {
                         label = { Text("${categoryEmoji(c)} ${c.label}") })
                 }
             }
+            OutlinedTextField(
+                servingsText, { servingsText = it.filter(Char::isDigit).take(2) },
+                label = { Text("Für wie viele Personen?") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
             OutlinedTextField(ingredients, { ingredients = it }, label = { Text("Zutaten (eine pro Zeile)") },
                 minLines = 4, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(instructions, { instructions = it }, label = { Text("Zubereitung") },

@@ -3,12 +3,12 @@
 Persönliche Planer-App auf Deutsch (Kotlin + Jetpack Compose). Alle Daten bleiben lokal auf dem Handy.
 
 ## Funktionen
-- **Kalender** mit Monatsansicht und automatischen Feiertagen je Bundesland (Einstellungen ⚙️)
+- **Kalender** zum Wischen nach links/rechts, mit automatischen Feiertagen je Bundesland (Einstellungen ⚙️) und einer Liste der nächsten Termine
 - **Geburtstage** (Torten-Symbol) mit täglicher Erinnerung am Vortag und am Tag selbst
 - **Notizbuch** mit Suche
 - **Einkaufsliste** mit gemerkten Preisen je Geschäft und Hinweis, wo die offenen Artikel am günstigsten sind
-- **Rezeptbuch** mit eigenen Rezepten, Filter (Normal / Vegetarisch / Vegan) und Übernahme aus Instagram über „Teilen → Planer“ (lädt die Beschreibung automatisch, wenn Instagram sie freigibt; sonst per Zwischenablage)
-- **Wheel of Meal**: Glücksrad, das ein Rezept vorschlägt, mit Vorauswahl vegan / vegetarisch / alles
+- **Rezeptbuch** mit eigenen Rezepten, Lieblingsgerichten (⭐), Zutaten auf die Einkaufsliste (umgerechnet auf die Personenzahl), Filter (Normal / Vegetarisch / Vegan) und Übernahme aus Instagram über „Teilen → Planer“ (lädt die Beschreibung automatisch, wenn Instagram sie freigibt; sonst per Zwischenablage)
+- **Wheel of Meal**: Glücksrad, das eins deiner Lieblingsgerichte vorschlägt, mit Vorauswahl vegan / vegetarisch / alles
 
 ## APK herunterladen
 Jeder Push auf `main` baut automatisch eine APK. Sie liegt unter **Releases** in diesem Projekt.
